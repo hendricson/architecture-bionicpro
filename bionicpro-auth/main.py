@@ -38,6 +38,7 @@ class SessionData:
     encrypted_refresh: bytes
     expires_at: datetime
     username: str
+    id_token: str = ""
 
 sessions: Dict[str, SessionData] = {}
 pending: Dict[str, str] = {}  # state -> code_verifier
@@ -69,6 +70,7 @@ def _session_from_tokens(token_resp: dict) -> tuple[str, SessionData]:
         encrypted_refresh=_fernet.encrypt(rt.encode()),
         expires_at=datetime.utcnow() + timedelta(seconds=exp - 10),
         username=username,
+        id_token=token_resp.get("id_token", ""),
     )
     sessions[session_id] = data
     return session_id, data
@@ -180,9 +182,19 @@ def status(session_id: Optional[str] = Cookie(default=None)):
 
 @app.get("/auth/logout")
 def logout(session_id: Optional[str] = Cookie(default=None)):
+    import urllib.parse
+    id_token = ""
     if session_id:
-        sessions.pop(session_id, None)
-    resp = RedirectResponse(FRONTEND_URL)
+        data = sessions.pop(session_id, None)
+        if data:
+            id_token = data.id_token
+
+    params = {"post_logout_redirect_uri": FRONTEND_URL}
+    if id_token:
+        params["id_token_hint"] = id_token
+
+    keycloak_logout = f"{LOGOUT_URL}?{urllib.parse.urlencode(params)}"
+    resp = RedirectResponse(keycloak_logout)
     resp.delete_cookie("session_id", path="/")
     return resp
 
