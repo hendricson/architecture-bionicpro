@@ -3,14 +3,21 @@ import secrets
 import hashlib
 import base64
 import json
+import time
+import logging
 from datetime import datetime, timedelta
 from dataclasses import dataclass
 from typing import Dict, Optional
 
+import psycopg2
+import psycopg2.extras
 import requests
 from cryptography.fernet import Fernet
 from fastapi import FastAPI, Cookie, Response
 from fastapi.responses import RedirectResponse, JSONResponse
+
+logging.basicConfig(level=logging.INFO)
+logger = logging.getLogger(__name__)
 
 app = FastAPI()
 
@@ -24,12 +31,90 @@ FRONTEND_URL = os.getenv("FRONTEND_URL", "http://localhost:3000")
 REDIRECT_URI = os.getenv("REDIRECT_URI", "http://localhost:3000/auth/callback")
 SESSION_MAX_AGE = int(os.getenv("SESSION_MAX_AGE", "1800"))
 
+DB_HOST = os.getenv("DB_HOST", "bionicpro-db")
+DB_PORT = os.getenv("DB_PORT", "5432")
+DB_NAME = os.getenv("DB_NAME", "bionicpro")
+DB_USER = os.getenv("DB_USER", "bionicpro_user")
+DB_PASSWORD = os.getenv("DB_PASSWORD", "bionicpro_password")
+
 TOKEN_URL = f"{KEYCLOAK_INTERNAL_URL}/realms/{REALM}/protocol/openid-connect/token"
 AUTH_URL = f"{KEYCLOAK_BROWSER_URL}/realms/{REALM}/protocol/openid-connect/auth"
 LOGOUT_URL = f"{KEYCLOAK_BROWSER_URL}/realms/{REALM}/protocol/openid-connect/logout"
+USERINFO_URL = f"{KEYCLOAK_INTERNAL_URL}/realms/{REALM}/protocol/openid-connect/userinfo"
 
 # fernet key lives in process memory only
 _fernet = Fernet(Fernet.generate_key())
+
+
+def _db_connect():
+    return psycopg2.connect(
+        host=DB_HOST, port=DB_PORT, dbname=DB_NAME,
+        user=DB_USER, password=DB_PASSWORD,
+    )
+
+
+def _init_db():
+    for attempt in range(10):
+        try:
+            conn = _db_connect()
+            with conn, conn.cursor() as cur:
+                cur.execute("""
+                    CREATE TABLE IF NOT EXISTS user_profiles (
+                        username       VARCHAR(255) PRIMARY KEY,
+                        email          VARCHAR(255),
+                        first_name     VARCHAR(255),
+                        last_name      VARCHAR(255),
+                        yandex_id      VARCHAR(255),
+                        yandex_login   VARCHAR(255),
+                        yandex_avatar_id VARCHAR(255),
+                        identity_provider VARCHAR(50) DEFAULT 'local',
+                        updated_at     TIMESTAMP DEFAULT NOW()
+                    )
+                """)
+            conn.close()
+            logger.info("DB initialized")
+            return
+        except Exception as e:
+            logger.warning("DB not ready (%s), retry %d/10...", e, attempt + 1)
+            time.sleep(3)
+    logger.error("Could not connect to DB after 10 attempts")
+
+
+_init_db()
+
+
+def _save_profile(username: str, claims: dict, idp: str = "local"):
+    try:
+        conn = _db_connect()
+        with conn, conn.cursor() as cur:
+            cur.execute("""
+                INSERT INTO user_profiles
+                    (username, email, first_name, last_name,
+                     yandex_id, yandex_login, yandex_avatar_id, identity_provider, updated_at)
+                VALUES (%s, %s, %s, %s, %s, %s, %s, %s, NOW())
+                ON CONFLICT (username) DO UPDATE SET
+                    email = EXCLUDED.email,
+                    first_name = EXCLUDED.first_name,
+                    last_name = EXCLUDED.last_name,
+                    yandex_id = EXCLUDED.yandex_id,
+                    yandex_login = EXCLUDED.yandex_login,
+                    yandex_avatar_id = EXCLUDED.yandex_avatar_id,
+                    identity_provider = EXCLUDED.identity_provider,
+                    updated_at = NOW()
+            """, (
+                username,
+                claims.get("email"),
+                claims.get("given_name") or claims.get("firstName"),
+                claims.get("family_name") or claims.get("lastName"),
+                claims.get("yandex_id"),
+                claims.get("yandex_login"),
+                claims.get("yandex_avatar_id"),
+                idp,
+            ))
+        conn.close()
+    except Exception as e:
+        logger.error("Failed to save profile for %s: %s", username, e)
+
 
 # in-memory stores
 @dataclass
@@ -159,7 +244,24 @@ def callback(code: str, state: str):
     }, timeout=10)
     if not resp.ok:
         return Response("Token exchange failed", status_code=502)
-    session_id, _ = _session_from_tokens(resp.json())
+
+    token_data = resp.json()
+    session_id, session = _session_from_tokens(token_data)
+
+    # fetch user profile from Keycloak (which includes mapped Yandex attributes)
+    userinfo_resp = requests.get(
+        USERINFO_URL,
+        headers={"Authorization": f"Bearer {session.access_token}"},
+        timeout=10,
+    )
+    if userinfo_resp.ok:
+        claims = userinfo_resp.json()
+        at_claims = _jwt_claims(session.access_token)
+        idp = at_claims.get("identity_provider", "local")
+        _save_profile(session.username, claims, idp)
+    else:
+        logger.warning("userinfo request failed: %s", userinfo_resp.status_code)
+
     redirect = RedirectResponse(FRONTEND_URL)
     _set_cookie(redirect, session_id)
     return redirect

@@ -43,6 +43,15 @@ services:
     depends_on:
       - keycloak_db
       - openldap
+  bionicpro-db:
+    image: postgres:14
+    environment:
+      POSTGRES_DB: bionicpro
+      POSTGRES_USER: bionicpro_user
+      POSTGRES_PASSWORD: bionicpro_password
+    ports:
+      - "5434:5432"
+
   bionicpro-auth:
     build:
       context: ./bionicpro-auth
@@ -58,8 +67,14 @@ services:
       FRONTEND_URL: http://localhost:3000
       REDIRECT_URI: http://localhost:3000/auth/callback
       SESSION_MAX_AGE: "1800"
+      DB_HOST: bionicpro-db
+      DB_PORT: "5432"
+      DB_NAME: bionicpro
+      DB_USER: bionicpro_user
+      DB_PASSWORD: bionicpro_password
     depends_on:
       - keycloak
+      - bionicpro-db
   frontend:
     build:
       context: ./frontend

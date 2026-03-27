@@ -233,6 +233,92 @@
         }
       ]
     },
+    "identityProviders": [
+      {
+        "alias": "yandex",
+        "displayName": "Yandex ID",
+        "providerId": "oidc",
+        "enabled": true,
+        "trustEmail": false,
+        "storeToken": true,
+        "addReadTokenRoleOnCreate": true,
+        "firstBrokerLoginFlowAlias": "first broker login with consent",
+        "config": {
+          "clientId": "YOUR_YANDEX_APP_ID",
+          "clientSecret": "YOUR_YANDEX_APP_SECRET",
+          "tokenUrl": "https://oauth.yandex.ru/token",
+          "authorizationUrl": "https://oauth.yandex.ru/authorize",
+          "userInfoUrl": "https://login.yandex.ru/info",
+          "defaultScope": "login:info login:email login:birthday",
+          "userAttribute": "login",
+          "syncMode": "IMPORT",
+          "validateSignature": "false",
+          "useJwksUrl": "false"
+        }
+      }
+    ],
+    "identityProviderMappers": [
+      {
+        "name": "yandex-username",
+        "identityProviderAlias": "yandex",
+        "identityProviderMapper": "oidc-user-attribute-idp-mapper",
+        "config": {
+          "syncMode": "INHERIT",
+          "claim": "login",
+          "user.attribute": "yandex_login"
+        }
+      },
+      {
+        "name": "yandex-email",
+        "identityProviderAlias": "yandex",
+        "identityProviderMapper": "oidc-user-attribute-idp-mapper",
+        "config": {
+          "syncMode": "INHERIT",
+          "claim": "default_email",
+          "user.attribute": "email"
+        }
+      },
+      {
+        "name": "yandex-first-name",
+        "identityProviderAlias": "yandex",
+        "identityProviderMapper": "oidc-user-attribute-idp-mapper",
+        "config": {
+          "syncMode": "INHERIT",
+          "claim": "first_name",
+          "user.attribute": "firstName"
+        }
+      },
+      {
+        "name": "yandex-last-name",
+        "identityProviderAlias": "yandex",
+        "identityProviderMapper": "oidc-user-attribute-idp-mapper",
+        "config": {
+          "syncMode": "INHERIT",
+          "claim": "last_name",
+          "user.attribute": "lastName"
+        }
+      },
+      {
+        "name": "yandex-id",
+        "identityProviderAlias": "yandex",
+        "identityProviderMapper": "oidc-user-attribute-idp-mapper",
+        "config": {
+          "syncMode": "INHERIT",
+          "claim": "id",
+          "user.attribute": "yandex_id"
+        }
+      },
+      {
+        "name": "yandex-avatar",
+        "identityProviderAlias": "yandex",
+        "identityProviderMapper": "oidc-user-attribute-idp-mapper",
+        "config": {
+          "syncMode": "INHERIT",
+          "claim": "default_avatar_id",
+          "user.attribute": "yandex_avatar_id"
+        }
+      }
+    ],
     "clients": [
       {
         "clientId": "reports-frontend",
@@ -263,6 +349,7 @@
         "standardFlowEnabled": true,
         "implicitFlowEnabled": false,
         "directAccessGrantsEnabled": false,
+        "consentRequired": true,
         "redirectUris": ["http://localhost:3000/auth/callback", "http://localhost:3000"],
         "webOrigins": ["http://localhost:3000"],
         "attributes": {
@@ -301,6 +388,37 @@
       }
     ],
     "authenticationFlows": [
+      {
+        "alias": "first broker login with consent",
+        "description": "First login via external IdP with Terms and Conditions",
+        "providerId": "basic-flow",
+        "topLevel": true,
+        "builtIn": false,
+        "authenticationExecutions": [
+          {
+            "authenticatorConfig": "review profile config",
+            "authenticator": "idp-review-profile",
+            "requirement": "REQUIRED",
+            "priority": 10,
+            "autheticatorFlow": false,
+            "userSetupAllowed": false
+          },
+          {
+            "authenticator": "idp-create-user-if-unique",
+            "requirement": "ALTERNATIVE",
+            "priority": 20,
+            "autheticatorFlow": false,
+            "userSetupAllowed": false
+          },
+          {
+            "authenticator": "terms-and-conditions",
+            "requirement": "REQUIRED",
+            "priority": 30,
+            "autheticatorFlow": false,
+            "userSetupAllowed": false
+          }
+        ]
+      },
       {
         "alias": "browser with otp",
         "description": "Browser authentication with mandatory OTP",
