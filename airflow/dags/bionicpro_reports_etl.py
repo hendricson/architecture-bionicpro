@@ -17,6 +17,11 @@ import psycopg2.extras
 from airflow import DAG
 from airflow.operators.python import PythonOperator
 
+S3_ENDPOINT = os.getenv("S3_ENDPOINT", "http://minio:9000")
+S3_ACCESS_KEY = os.getenv("S3_ACCESS_KEY", "minio_user")
+S3_SECRET_KEY = os.getenv("S3_SECRET_KEY", "minio_password")
+S3_BUCKET = os.getenv("S3_BUCKET", "reports")
+
 log = logging.getLogger(__name__)
 
 CRM_CONN = dict(
@@ -199,6 +204,25 @@ def load_to_olap(**ctx):
     log.info("OLAP: loaded report for %d users on %s", len(all_users), report_date)
 
 
+def invalidate_s3_cache(**ctx):
+    import boto3
+    client = boto3.client(
+        "s3",
+        endpoint_url=S3_ENDPOINT,
+        aws_access_key_id=S3_ACCESS_KEY,
+        aws_secret_access_key=S3_SECRET_KEY,
+    )
+    try:
+        response = client.list_objects_v2(Bucket=S3_BUCKET)
+        objects = [o for o in response.get("Contents", []) if o["Key"].endswith("/latest.json")]
+        for obj in objects:
+            client.delete_object(Bucket=S3_BUCKET, Key=obj["Key"])
+            log.info("Deleted S3 cache: %s", obj["Key"])
+        log.info("S3 cache invalidated: %d objects removed", len(objects))
+    except Exception as e:
+        log.warning("S3 cache invalidation failed: %s", e)
+
+
 default_args = {
     "owner": "bionicpro",
     "retries": 2,
@@ -230,5 +254,10 @@ with DAG(
         python_callable=load_to_olap,
     )
 
-    [t_crm, t_tel] >> t_load
+    t_invalidate = PythonOperator(
+        task_id="invalidate_s3_cache",
+        python_callable=invalidate_s3_cache,
+    )
+
+    [t_crm, t_tel] >> t_load >> t_invalidate
 

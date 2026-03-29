@@ -9,6 +9,8 @@ from datetime import datetime, timedelta
 from dataclasses import dataclass
 from typing import Dict, Optional
 
+import boto3
+from botocore.exceptions import ClientError
 import psycopg2
 import psycopg2.extras
 import requests
@@ -43,6 +45,12 @@ OLAP_DB_NAME = os.getenv("OLAP_DB_NAME", "olap")
 OLAP_DB_USER = os.getenv("OLAP_DB_USER", "olap_user")
 OLAP_DB_PASSWORD = os.getenv("OLAP_DB_PASSWORD", "olap_password")
 
+S3_ENDPOINT = os.getenv("S3_ENDPOINT", "http://minio:9000")
+S3_ACCESS_KEY = os.getenv("S3_ACCESS_KEY", "minio_user")
+S3_SECRET_KEY = os.getenv("S3_SECRET_KEY", "minio_password")
+S3_BUCKET = os.getenv("S3_BUCKET", "reports")
+CDN_URL = os.getenv("CDN_URL", "http://localhost:9090")
+
 TOKEN_URL = f"{KEYCLOAK_INTERNAL_URL}/realms/{REALM}/protocol/openid-connect/token"
 AUTH_URL = f"{KEYCLOAK_BROWSER_URL}/realms/{REALM}/protocol/openid-connect/auth"
 LOGOUT_URL = f"{KEYCLOAK_BROWSER_URL}/realms/{REALM}/protocol/openid-connect/logout"
@@ -50,6 +58,55 @@ USERINFO_URL = f"{KEYCLOAK_INTERNAL_URL}/realms/{REALM}/protocol/openid-connect/
 
 # fernet key lives in process memory only
 _fernet = Fernet(Fernet.generate_key())
+
+
+def _s3():
+    return boto3.client(
+        "s3",
+        endpoint_url=S3_ENDPOINT,
+        aws_access_key_id=S3_ACCESS_KEY,
+        aws_secret_access_key=S3_SECRET_KEY,
+    )
+
+
+def _init_s3():
+    client = _s3()
+    try:
+        client.head_bucket(Bucket=S3_BUCKET)
+    except ClientError:
+        client.create_bucket(Bucket=S3_BUCKET)
+        policy = json.dumps({
+            "Version": "2012-10-17",
+            "Statement": [{
+                "Effect": "Allow",
+                "Principal": {"AWS": ["*"]},
+                "Action": ["s3:GetObject"],
+                "Resource": [f"arn:aws:s3:::{S3_BUCKET}/*"],
+            }],
+        })
+        client.put_bucket_policy(Bucket=S3_BUCKET, Policy=policy)
+        logger.info("S3 bucket '%s' created", S3_BUCKET)
+
+
+def _s3_key(username: str) -> str:
+    return f"{username}/latest.json"
+
+
+def _s3_exists(username: str) -> bool:
+    try:
+        _s3().head_object(Bucket=S3_BUCKET, Key=_s3_key(username))
+        return True
+    except ClientError:
+        return False
+
+
+def _s3_upload(username: str, report: dict):
+    _s3().put_object(
+        Bucket=S3_BUCKET,
+        Key=_s3_key(username),
+        Body=json.dumps(report),
+        ContentType="application/json",
+    )
 
 
 def _db_connect():
@@ -138,6 +195,14 @@ def _init_db():
 
 
 _init_db()
+
+for _attempt in range(10):
+    try:
+        _init_s3()
+        break
+    except Exception as _e:
+        logger.warning("S3 not ready (%s), retry %d/10...", _e, _attempt + 1)
+        time.sleep(3)
 
 
 def _save_profile(username: str, claims: dict, idp: str = "local"):
@@ -371,19 +436,37 @@ def reports(
         resp.delete_cookie("session_id", path="/")
         return resp
 
-    # Задача 4: пользователь может запросить только свой отчёт
     requested_user = username or data.username
     if requested_user != data.username:
         return JSONResponse({"error": "Access denied"}, status_code=403)
 
+    new_id = _rotate(session_id)
+
+    # Cache hit: report already in S3, return CDN link without querying OLAP
+    if _s3_exists(requested_user):
+        logger.info("S3 cache HIT for %s - OLAP not queried", requested_user)
+        cdn_url = f"{CDN_URL}/{_s3_key(requested_user)}"
+        resp = JSONResponse({"cdn_url": cdn_url})
+        resp.headers["X-Cache-Source"] = "S3"
+        _set_cookie(resp, new_id)
+        return resp
+
+    # Cache miss: query OLAP, upload to S3, return CDN link
+    logger.info("S3 cache MISS for %s - querying OLAP", requested_user)
     report = _get_report(requested_user)
     if report is None:
-        new_id = _rotate(session_id)
         resp = JSONResponse({"error": "Report not found. ETL may not have run yet."}, status_code=404)
         _set_cookie(resp, new_id)
         return resp
 
-    new_id = _rotate(session_id)
-    resp = JSONResponse(report)
+    try:
+        _s3_upload(requested_user, report)
+        logger.info("S3 upload done for %s", requested_user)
+    except Exception as e:
+        logger.error("S3 upload failed for %s: %s", requested_user, e)
+
+    cdn_url = f"{CDN_URL}/{_s3_key(requested_user)}"
+    resp = JSONResponse({"cdn_url": cdn_url})
+    resp.headers["X-Cache-Source"] = "OLAP"
     _set_cookie(resp, new_id)
     return resp

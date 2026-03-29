@@ -52,7 +52,13 @@ const ReportPage: React.FC = () => {
         setError(body.error || 'Failed to load report.');
         return;
       }
-      const data: Report = await response.json();
+      const { cdn_url } = await response.json();
+      const cdnResponse = await fetch(cdn_url);
+      if (!cdnResponse.ok) {
+        setError('Failed to load report from CDN.');
+        return;
+      }
+      const data: Report = await cdnResponse.json();
       setReport(data);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'An error occurred');
