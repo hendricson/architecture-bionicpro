@@ -1,0 +1,91 @@
+<mxfile host="app.diagrams.net" agent="Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/146.0.0.0 Safari/537.36" version="29.6.6">
+  <diagram name="Reports Architecture" id="reports-arch">
+    <mxGraphModel dx="1366" dy="777" grid="1" gridSize="10" guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="1" pageScale="1" pageWidth="1654" pageHeight="1169" math="0" shadow="0">
+      <root>
+        <mxCell id="0" />
+        <mxCell id="1" parent="0" />
+        <mxCell id="user" parent="1" style="html=1;fontSize=11;whiteSpace=wrap;fillColor=#6C6477;strokeColor=#4D4D4D;fontColor=#ffffff;shape=mxgraph.c4.person2;align=center;" value="&lt;b&gt;Пользователь&lt;/b&gt;&lt;br&gt;[Person]&lt;br&gt;&lt;font color=&#39;#cccccc&#39;&gt;Пилот протеза&lt;/font&gt;" vertex="1">
+          <mxGeometry height="140" width="160" x="40" y="400" as="geometry" />
+        </mxCell>
+        <mxCell id="frontend" parent="1" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#23A2D9;fontColor=#ffffff;strokeColor=#0E7DAD;" value="&lt;b&gt;Frontend&lt;/b&gt;&lt;br&gt;[Container: React]&lt;br&gt;&lt;font color=&#39;#E6E6E6&#39;&gt;SPA с кнопкой запроса отчёта&lt;/font&gt;" vertex="1">
+          <mxGeometry height="100" width="200" x="280" y="420" as="geometry" />
+        </mxCell>
+        <mxCell id="api" parent="1" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#23A2D9;fontColor=#ffffff;strokeColor=#0E7DAD;" value="&lt;b&gt;Reports API&lt;/b&gt;&lt;br&gt;[Container: Python/FastAPI]&lt;br&gt;&lt;font color=&#39;#E6E6E6&#39;&gt;GET /auth/reports — отчёт по username из сессии&lt;/font&gt;" vertex="1">
+          <mxGeometry height="100" width="220" x="640" y="470" as="geometry" />
+        </mxCell>
+        <mxCell id="olap" parent="1" style="shape=cylinder3;size=15;whiteSpace=wrap;html=1;fillColor=#23A2D9;fontColor=#ffffff;strokeColor=#0E7DAD;" value="&lt;b&gt;OLAP DB&lt;/b&gt;&lt;br&gt;[Container: PostgreSQL]&lt;br&gt;&lt;font color=&#39;#E6E6E6&#39;&gt;Витрина user_reports — денормализованные агрегаты&lt;/font&gt;" vertex="1">
+          <mxGeometry height="120" width="200" x="1060" y="390" as="geometry" />
+        </mxCell>
+        <mxCell id="airflow-boundary" parent="1" style="rounded=1;fontSize=11;whiteSpace=wrap;html=1;dashed=1;arcSize=10;fillColor=none;strokeColor=#FF8000;fontColor=#FF8000;labelBackgroundColor=none;align=left;verticalAlign=bottom;spacing=8;dashPattern=8 4;pointerEvents=0;connectable=0;" value="&lt;b&gt;Apache Airflow&lt;/b&gt;&lt;br&gt;[ETL Scheduler]" vertex="1">
+          <mxGeometry height="260" width="560" x="360" y="610" as="geometry" />
+        </mxCell>
+        <mxCell id="dag-crm" parent="1" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#FF8000;fontColor=#ffffff;strokeColor=#CC6600;" value="&lt;b&gt;Задача: extract_crm&lt;/b&gt;&lt;br&gt;Читает клиентские данные&lt;br&gt;из CRM DB" vertex="1">
+          <mxGeometry height="80" width="160" x="400" y="655" as="geometry" />
+        </mxCell>
+        <mxCell id="dag-tel" parent="1" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#FF8000;fontColor=#ffffff;strokeColor=#CC6600;" value="&lt;b&gt;Задача: extract_telemetry&lt;/b&gt;&lt;br&gt;Читает данные датчиков&lt;br&gt;из DB телеметрии" vertex="1">
+          <mxGeometry height="80" width="160" x="660" y="780" as="geometry" />
+        </mxCell>
+        <mxCell id="dag-load" parent="1" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#FF8000;fontColor=#ffffff;strokeColor=#CC6600;" value="&lt;b&gt;Задача: load_to_olap&lt;/b&gt;&lt;br&gt;Объединяет и записывает&lt;br&gt;витрину в OLAP DB" vertex="1">
+          <mxGeometry height="70" width="160" x="660" y="660" as="geometry" />
+        </mxCell>
+        <mxCell id="crmdb" parent="1" style="shape=cylinder3;size=15;whiteSpace=wrap;html=1;fillColor=#23A2D9;fontColor=#ffffff;strokeColor=#0E7DAD;" value="&lt;b&gt;CRM DB&lt;/b&gt;&lt;br&gt;[Container: PostgreSQL]&lt;br&gt;&lt;font color=&#39;#E6E6E6&#39;&gt;Данные клиентов, модели протезов, заказы&lt;/font&gt;" vertex="1">
+          <mxGeometry height="110" width="180" x="90" y="720" as="geometry" />
+        </mxCell>
+        <mxCell id="teldb" parent="1" style="shape=cylinder3;size=15;whiteSpace=wrap;html=1;fillColor=#23A2D9;fontColor=#ffffff;strokeColor=#0E7DAD;" value="&lt;b&gt;Telemetry DB&lt;/b&gt;&lt;br&gt;[Container: PostgreSQL]&lt;br&gt;&lt;font color=&#39;#E6E6E6&#39;&gt;Данные датчиков протеза: движения, батарея, нагрузка&lt;/font&gt;" vertex="1">
+          <mxGeometry height="120" width="200" x="1140" y="620" as="geometry" />
+        </mxCell>
+        <mxCell id="keycloak" parent="1" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#6C6477;fontColor=#ffffff;strokeColor=#4D4D4D;" value="&lt;b&gt;Keycloak&lt;/b&gt;&lt;br&gt;[Container: Keycloak]&lt;br&gt;&lt;font color=&#39;#E6E6E6&#39;&gt;Аутентификация и управление сессиями&lt;/font&gt;" vertex="1">
+          <mxGeometry height="100" width="200" x="650" y="280" as="geometry" />
+        </mxCell>
+        <mxCell id="e1" edge="1" parent="1" source="user" style="rounded=0;" target="frontend">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e1lbl" connectable="0" parent="e1" style="edgeLabel;html=1;" value="Запрашивает отчёт" vertex="1">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e2" edge="1" parent="1" source="frontend" style="rounded=0;" target="api">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e2lbl" connectable="0" parent="e2" style="edgeLabel;html=1;" value="GET /auth/reports (cookie)" vertex="1">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e3" edge="1" parent="1" source="api" style="rounded=0;" target="olap">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e3lbl" connectable="0" parent="e3" style="edgeLabel;html=1;" value="SELECT из витрины" vertex="1">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e4" edge="1" parent="1" source="api" style="rounded=0;" target="keycloak">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e4lbl" connectable="0" parent="e4" style="edgeLabel;html=1;" value="Проверка токена" vertex="1">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e5" edge="1" parent="1" source="dag-crm" style="rounded=0;dashed=1;" target="crmdb">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e5lbl" connectable="0" parent="e5" style="edgeLabel;html=1;" value="Извлечение" vertex="1">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e6" edge="1" parent="1" source="dag-tel" style="rounded=0;dashed=1;" target="teldb">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e6lbl" connectable="0" parent="e6" style="edgeLabel;html=1;" value="Извлечение" vertex="1">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e7" edge="1" parent="1" source="dag-crm" style="rounded=0;" target="dag-load">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e8" edge="1" parent="1" source="dag-tel" style="rounded=0;" target="dag-load">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e9" edge="1" parent="1" source="dag-load" style="rounded=0;" target="olap">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e9lbl" connectable="0" parent="e9" style="edgeLabel;html=1;" value="Загрузка витрины" vertex="1">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+      </root>
+    </mxGraphModel>
+  </diagram>
+</mxfile>

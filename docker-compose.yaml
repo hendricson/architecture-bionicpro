@@ -1,5 +1,37 @@
 version: '3.8'
 
+x-airflow-common:
+  &airflow-common
+  image: apache/airflow:2.8.1
+  environment:
+    AIRFLOW__CORE__EXECUTOR: LocalExecutor
+    AIRFLOW__DATABASE__SQL_ALCHEMY_CONN: postgresql+psycopg2://airflow:airflow_password@airflow-db:5432/airflow
+    AIRFLOW__CORE__FERNET_KEY: 'Q3E4R5T6Y7U8I9O0P1A2S3D4F5G6H7J8K9L0Z1X2C3V4='
+    AIRFLOW__CORE__LOAD_EXAMPLES: 'false'
+    AIRFLOW__WEBSERVER__SECRET_KEY: 'bionicpro-airflow-secret'
+    CRM_DB_HOST: crm-db
+    CRM_DB_PORT: '5432'
+    CRM_DB_NAME: crm
+    CRM_DB_USER: crm_user
+    CRM_DB_PASSWORD: crm_password
+    TELEMETRY_DB_HOST: bionicpro-db
+    TELEMETRY_DB_PORT: '5432'
+    TELEMETRY_DB_NAME: bionicpro
+    TELEMETRY_DB_USER: bionicpro_user
+    TELEMETRY_DB_PASSWORD: bionicpro_password
+    OLAP_DB_HOST: olap-db
+    OLAP_DB_PORT: '5432'
+    OLAP_DB_NAME: olap
+    OLAP_DB_USER: olap_user
+    OLAP_DB_PASSWORD: olap_password
+  volumes:
+    - ./airflow/dags:/opt/airflow/dags
+  depends_on:
+    - airflow-db
+    - crm-db
+    - olap-db
+    - bionicpro-db
+
 services:
   keycloak_db:
     image: postgres:14
@@ -76,14 +108,81 @@ services:
       DB_NAME: bionicpro
       DB_USER: bionicpro_user
       DB_PASSWORD: bionicpro_password
+      OLAP_DB_HOST: olap-db
+      OLAP_DB_PORT: "5432"
+      OLAP_DB_NAME: olap
+      OLAP_DB_USER: olap_user
+      OLAP_DB_PASSWORD: olap_password
     depends_on:
       - keycloak
       - bionicpro-db
+      - olap-db
+  crm-db:
+    image: postgres:14
+    environment:
+      POSTGRES_DB: crm
+      POSTGRES_USER: crm_user
+      POSTGRES_PASSWORD: crm_password
+    ports:
+      - "5435:5432"
+
+  olap-db:
+    image: postgres:14
+    environment:
+      POSTGRES_DB: olap
+      POSTGRES_USER: olap_user
+      POSTGRES_PASSWORD: olap_password
+    ports:
+      - "5436:5432"
+
+  airflow-db:
+    image: postgres:14
+    environment:
+      POSTGRES_DB: airflow
+      POSTGRES_USER: airflow
+      POSTGRES_PASSWORD: airflow_password
+    ports:
+      - "5437:5432"
+
+  airflow-init:
+    <<: *airflow-common
+    command: >
+      bash -c "airflow db migrate && airflow users create --username admin --password admin --firstname Admin --lastname User --role Admin --email admin@bionicpro.local"
+    restart: "no"
+
+  airflow-scheduler:
+    <<: *airflow-common
+    command: scheduler
+    restart: unless-stopped
+
+  airflow-webserver:
+    <<: *airflow-common
+    command: webserver
+    ports:
+      - "8081:8080"
+    restart: unless-stopped
+    depends_on:
+      - airflow-init
+
   frontend:
     build:
       context: ./frontend
       dockerfile: Dockerfile
     ports:
       - "3000:3000"
+    depends_on:
+      - bionicpro-auth
+
+  frontend-dev:
+    image: node:16-alpine
+    working_dir: /app
+    volumes:
+      - ./frontend:/app
+      - /app/node_modules
+    ports:
+      - "3001:3000"
+    environment:
+      - CHOKIDAR_USEPOLLING=true
+    command: sh -c "npm install && npm start"
     depends_on:
       - bionicpro-auth

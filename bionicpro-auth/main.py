@@ -13,7 +13,7 @@ import psycopg2
 import psycopg2.extras
 import requests
 from cryptography.fernet import Fernet
-from fastapi import FastAPI, Cookie, Response
+from fastapi import FastAPI, Cookie, Response, Query
 from fastapi.responses import RedirectResponse, JSONResponse
 
 logging.basicConfig(level=logging.INFO)
@@ -37,6 +37,12 @@ DB_NAME = os.getenv("DB_NAME", "bionicpro")
 DB_USER = os.getenv("DB_USER", "bionicpro_user")
 DB_PASSWORD = os.getenv("DB_PASSWORD", "bionicpro_password")
 
+OLAP_DB_HOST = os.getenv("OLAP_DB_HOST", "olap-db")
+OLAP_DB_PORT = os.getenv("OLAP_DB_PORT", "5432")
+OLAP_DB_NAME = os.getenv("OLAP_DB_NAME", "olap")
+OLAP_DB_USER = os.getenv("OLAP_DB_USER", "olap_user")
+OLAP_DB_PASSWORD = os.getenv("OLAP_DB_PASSWORD", "olap_password")
+
 TOKEN_URL = f"{KEYCLOAK_INTERNAL_URL}/realms/{REALM}/protocol/openid-connect/token"
 AUTH_URL = f"{KEYCLOAK_BROWSER_URL}/realms/{REALM}/protocol/openid-connect/auth"
 LOGOUT_URL = f"{KEYCLOAK_BROWSER_URL}/realms/{REALM}/protocol/openid-connect/logout"
@@ -51,6 +57,57 @@ def _db_connect():
         host=DB_HOST, port=DB_PORT, dbname=DB_NAME,
         user=DB_USER, password=DB_PASSWORD,
     )
+
+
+def _olap_connect():
+    return psycopg2.connect(
+        host=OLAP_DB_HOST, port=OLAP_DB_PORT, dbname=OLAP_DB_NAME,
+        user=OLAP_DB_USER, password=OLAP_DB_PASSWORD,
+    )
+
+
+def _get_report(username: str) -> Optional[dict]:
+    try:
+        conn = _olap_connect()
+        with conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor) as cur:
+            cur.execute("""
+                SELECT
+                    report_date,
+                    username,
+                    first_name,
+                    last_name,
+                    email,
+                    prosthesis_model,
+                    purchase_date,
+                    warranty_until,
+                    total_movements,
+                    ROUND(avg_battery_level::numeric, 1) AS avg_battery_level,
+                    ROUND(avg_load_kg::numeric, 2)       AS avg_load_kg,
+                    ROUND(total_usage_minutes::numeric, 1) AS total_usage_minutes,
+                    generated_at
+                FROM user_reports
+                WHERE username = %s
+                ORDER BY report_date DESC
+                LIMIT 1
+            """, (username,))
+            row = cur.fetchone()
+        conn.close()
+        if row is None:
+            return None
+        result = dict(row)
+        # convert non-serializable types
+        for key in ("report_date", "purchase_date", "warranty_until"):
+            if result.get(key) is not None:
+                result[key] = result[key].isoformat()
+        if result.get("generated_at") is not None:
+            result["generated_at"] = result["generated_at"].isoformat()
+        for key in ("avg_battery_level", "avg_load_kg", "total_usage_minutes"):
+            if result.get(key) is not None:
+                result[key] = float(result[key])
+        return result
+    except Exception as e:
+        logger.error("Failed to fetch report for %s: %s", username, e)
+        return None
 
 
 def _init_db():
@@ -302,13 +359,31 @@ def logout(session_id: Optional[str] = Cookie(default=None)):
 
 
 @app.get("/auth/reports")
-def reports(session_id: Optional[str] = Cookie(default=None)):
+def reports(
+    session_id: Optional[str] = Cookie(default=None),
+    username: Optional[str] = Query(default=None),
+):
     if not session_id:
         return Response(status_code=401)
     data = _resolve_session(session_id)
     if data is None:
-        return Response(status_code=401)
+        resp = JSONResponse({"error": "Unauthorized"}, status_code=401)
+        resp.delete_cookie("session_id", path="/")
+        return resp
+
+    # Задача 4: пользователь может запросить только свой отчёт
+    requested_user = username or data.username
+    if requested_user != data.username:
+        return JSONResponse({"error": "Access denied"}, status_code=403)
+
+    report = _get_report(requested_user)
+    if report is None:
+        new_id = _rotate(session_id)
+        resp = JSONResponse({"error": "Report not found. ETL may not have run yet."}, status_code=404)
+        _set_cookie(resp, new_id)
+        return resp
+
     new_id = _rotate(session_id)
-    resp = JSONResponse({"message": "Reports data", "user": data.username})
+    resp = JSONResponse(report)
     _set_cookie(resp, new_id)
     return resp
