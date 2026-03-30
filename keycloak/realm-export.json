@@ -1,6 +1,16 @@
 {
     "realm": "reports-realm",
     "enabled": true,
+    "browserFlow": "browser with otp",
+    "otpPolicyType": "totp",
+    "otpPolicyAlgorithm": "HmacSHA1",
+    "otpPolicyInitialCounter": 0,
+    "otpPolicyDigits": 6,
+    "otpPolicyLookAheadWindow": 1,
+    "otpPolicyPeriod": 30,
+    "accessTokenLifespan": 120,
+    "ssoSessionIdleTimeout": 1800,
+    "ssoSessionMaxLifespan": 36000,
     "roles": {
       "realm": [
         {
@@ -31,7 +41,8 @@
             "temporary": false
           }
         ],
-        "realmRoles": ["user"]
+        "realmRoles": ["user"],
+        "requiredActions": ["CONFIGURE_TOTP"]
       },
       {
         "username": "user2",
@@ -46,7 +57,8 @@
             "temporary": false
           }
         ],
-        "realmRoles": ["user"]
+        "realmRoles": ["user"],
+        "requiredActions": ["CONFIGURE_TOTP"]
       },
       {
         "username": "admin1",
@@ -61,7 +73,8 @@
             "temporary": false
           }
         ],
-        "realmRoles": ["administrator"]
+        "realmRoles": ["administrator"],
+        "requiredActions": ["CONFIGURE_TOTP"]
       },
       {
         "username": "prothetic1",
@@ -76,7 +89,8 @@
             "temporary": false
           }
         ],
-        "realmRoles": ["prothetic_user"]
+        "realmRoles": ["prothetic_user"],
+        "requiredActions": ["CONFIGURE_TOTP"]
       },
       {
         "username": "prothetic2",
@@ -91,7 +105,8 @@
             "temporary": false
           }
         ],
-        "realmRoles": ["prothetic_user"]
+        "realmRoles": ["prothetic_user"],
+        "requiredActions": ["CONFIGURE_TOTP"]
       },
       {
         "username": "prothetic3",
@@ -106,7 +121,196 @@
             "temporary": false
           }
         ],
-        "realmRoles": ["prothetic_user"]
+        "realmRoles": ["prothetic_user"],
+        "requiredActions": ["CONFIGURE_TOTP"]
+      }
+    ],
+    "components": {
+      "org.keycloak.storage.UserStorageProvider": [
+        {
+          "id": "a1b2c3d4-e5f6-7890-abcd-ef1234567890",
+          "name": "ldap",
+          "providerId": "ldap",
+          "subComponents": {
+            "org.keycloak.storage.ldap.mappers.LDAPStorageMapper": [
+              {
+                "id": "b2c3d4e5-f6a7-8901-bcde-f12345678901",
+                "name": "username",
+                "providerId": "user-attribute-ldap-mapper",
+                "config": {
+                  "ldap.attribute": ["uid"],
+                  "user.model.attribute": ["username"],
+                  "read.only": ["true"],
+                  "always.read.value.from.ldap": ["false"],
+                  "is.mandatory.in.ldap": ["true"]
+                }
+              },
+              {
+                "id": "c3d4e5f6-a7b8-9012-cdef-123456789012",
+                "name": "first name",
+                "providerId": "user-attribute-ldap-mapper",
+                "config": {
+                  "ldap.attribute": ["cn"],
+                  "user.model.attribute": ["firstName"],
+                  "read.only": ["true"],
+                  "always.read.value.from.ldap": ["true"],
+                  "is.mandatory.in.ldap": ["true"]
+                }
+              },
+              {
+                "id": "d4e5f6a7-b8c9-0123-def0-234567890123",
+                "name": "last name",
+                "providerId": "user-attribute-ldap-mapper",
+                "config": {
+                  "ldap.attribute": ["sn"],
+                  "user.model.attribute": ["lastName"],
+                  "read.only": ["true"],
+                  "always.read.value.from.ldap": ["true"],
+                  "is.mandatory.in.ldap": ["true"]
+                }
+              },
+              {
+                "id": "e5f6a7b8-c9d0-1234-ef01-345678901234",
+                "name": "email",
+                "providerId": "user-attribute-ldap-mapper",
+                "config": {
+                  "ldap.attribute": ["mail"],
+                  "user.model.attribute": ["email"],
+                  "read.only": ["true"],
+                  "always.read.value.from.ldap": ["false"],
+                  "is.mandatory.in.ldap": ["false"]
+                }
+              },
+              {
+                "id": "f6a7b8c9-d0e1-2345-f012-456789012345",
+                "name": "role-ldap-mapper",
+                "providerId": "role-ldap-mapper",
+                "config": {
+                  "roles.dn": ["ou=Groups,dc=example,dc=com"],
+                  "role.name.ldap.attribute": ["cn"],
+                  "role.object.classes": ["groupOfNames"],
+                  "membership.ldap.attribute": ["member"],
+                  "membership.attribute.type": ["DN"],
+                  "membership.user.ldap.attribute": ["uid"],
+                  "roles.ldap.filter": [""],
+                  "mode": ["READ_ONLY"],
+                  "user.roles.retrieve.strategy": ["LOAD_ROLES_BY_MEMBER_ATTRIBUTE"],
+                  "use.realm.roles.mapping": ["true"]
+                }
+              }
+            ]
+          },
+          "config": {
+            "enabled": ["true"],
+            "priority": ["0"],
+            "fullSyncPeriod": ["-1"],
+            "changedSyncPeriod": ["-1"],
+            "cachePolicy": ["DEFAULT"],
+            "batchSizeForSync": ["1000"],
+            "editMode": ["READ_ONLY"],
+            "importEnabled": ["true"],
+            "syncRegistrations": ["false"],
+            "vendor": ["other"],
+            "usernameLDAPAttribute": ["uid"],
+            "rdnLDAPAttribute": ["uid"],
+            "uuidLDAPAttribute": ["entryUUID"],
+            "userObjectClasses": ["inetOrgPerson"],
+            "connectionUrl": ["ldap://openldap:389"],
+            "usersDn": ["ou=People,dc=example,dc=com"],
+            "authType": ["simple"],
+            "bindDn": ["cn=admin,dc=example,dc=com"],
+            "bindCredential": ["admin"],
+            "searchScope": ["1"],
+            "validatePasswordPolicy": ["false"],
+            "trustEmail": ["false"],
+            "useTruststoreSpi": ["ldapsOnly"],
+            "connectionPooling": ["true"],
+            "pagination": ["true"],
+            "allowKerberosAuthentication": ["false"],
+            "debug": ["false"],
+            "useKerberosForPasswordAuthentication": ["false"]
+          }
+        }
+      ]
+    },
+    "identityProviders": [
+      {
+        "alias": "yandex",
+        "displayName": "Yandex ID",
+        "providerId": "yandex",
+        "enabled": true,
+        "trustEmail": false,
+        "storeToken": true,
+        "addReadTokenRoleOnCreate": true,
+        "firstBrokerLoginFlowAlias": "first broker login with consent",
+        "config": {
+          "clientId": "${YANDEX_CLIENT_ID}",
+          "clientSecret": "${YANDEX_CLIENT_SECRET}",
+          "defaultScope": "login:info login:email",
+          "syncMode": "IMPORT"
+        }
+      }
+    ],
+    "identityProviderMappers": [
+      {
+        "name": "yandex-username",
+        "identityProviderAlias": "yandex",
+        "identityProviderMapper": "yandex-user-attribute-mapper",
+        "config": {
+          "syncMode": "INHERIT",
+          "jsonField": "login",
+          "userAttribute": "yandex_login"
+        }
+      },
+      {
+        "name": "yandex-email",
+        "identityProviderAlias": "yandex",
+        "identityProviderMapper": "yandex-user-attribute-mapper",
+        "config": {
+          "syncMode": "INHERIT",
+          "jsonField": "default_email",
+          "userAttribute": "email"
+        }
+      },
+      {
+        "name": "yandex-first-name",
+        "identityProviderAlias": "yandex",
+        "identityProviderMapper": "yandex-user-attribute-mapper",
+        "config": {
+          "syncMode": "INHERIT",
+          "jsonField": "first_name",
+          "userAttribute": "firstName"
+        }
+      },
+      {
+        "name": "yandex-last-name",
+        "identityProviderAlias": "yandex",
+        "identityProviderMapper": "yandex-user-attribute-mapper",
+        "config": {
+          "syncMode": "INHERIT",
+          "jsonField": "last_name",
+          "userAttribute": "lastName"
+        }
+      },
+      {
+        "name": "yandex-id",
+        "identityProviderAlias": "yandex",
+        "identityProviderMapper": "yandex-user-attribute-mapper",
+        "config": {
+          "syncMode": "INHERIT",
+          "jsonField": "id",
+          "userAttribute": "yandex_id"
+        }
+      },
+      {
+        "name": "yandex-avatar",
+        "identityProviderAlias": "yandex",
+        "identityProviderMapper": "yandex-user-attribute-mapper",
+        "config": {
+          "syncMode": "INHERIT",
+          "jsonField": "default_avatar_id",
+          "userAttribute": "yandex_avatar_id"
+        }
       }
     ],
     "clients": [
@@ -114,16 +318,154 @@
         "clientId": "reports-frontend",
         "enabled": true,
         "publicClient": true,
+        "standardFlowEnabled": true,
+        "implicitFlowEnabled": false,
         "redirectUris": ["http://localhost:3000/*"],
         "webOrigins": ["http://localhost:3000"],
-        "directAccessGrantsEnabled": true
+        "directAccessGrantsEnabled": false,
+        "attributes": {
+          "pkce.code.challenge.method": "S256"
+        }
       },
       {
         "clientId": "reports-api",
         "enabled": true,
         "clientAuthenticatorType": "client-secret",
-        "secret": "oNwoLQdvJAvRcL89SydqCWCe5ry1jMgq", 
+        "secret": "oNwoLQdvJAvRcL89SydqCWCe5ry1jMgq",
         "bearerOnly": true
+      },
+      {
+        "clientId": "bionicpro-auth",
+        "enabled": true,
+        "publicClient": false,
+        "clientAuthenticatorType": "client-secret",
+        "secret": "bionicpro-auth-secret",
+        "standardFlowEnabled": true,
+        "implicitFlowEnabled": false,
+        "directAccessGrantsEnabled": false,
+        "consentRequired": true,
+        "redirectUris": ["http://localhost:3000/auth/callback", "http://localhost:3000"],
+        "webOrigins": ["http://localhost:3000"],
+        "attributes": {
+          "pkce.code.challenge.method": "S256",
+          "post.logout.redirect.uris": "http://localhost:3000"
+        }
+      }
+    ],
+    "requiredActions": [
+      {
+        "alias": "CONFIGURE_TOTP",
+        "name": "Configure OTP",
+        "providerId": "CONFIGURE_TOTP",
+        "enabled": true,
+        "defaultAction": true,
+        "priority": 10,
+        "config": {}
+      },
+      {
+        "alias": "UPDATE_PASSWORD",
+        "name": "Update Password",
+        "providerId": "UPDATE_PASSWORD",
+        "enabled": true,
+        "defaultAction": false,
+        "priority": 30,
+        "config": {}
+      },
+      {
+        "alias": "VERIFY_EMAIL",
+        "name": "Verify Email",
+        "providerId": "VERIFY_EMAIL",
+        "enabled": true,
+        "defaultAction": false,
+        "priority": 50,
+        "config": {}
+      }
+    ],
+    "authenticationFlows": [
+      {
+        "alias": "first broker login with consent",
+        "description": "First login via external IdP with Terms and Conditions",
+        "providerId": "basic-flow",
+        "topLevel": true,
+        "builtIn": false,
+        "authenticationExecutions": [
+          {
+            "authenticatorConfig": "review profile config",
+            "authenticator": "idp-review-profile",
+            "requirement": "REQUIRED",
+            "priority": 10,
+            "autheticatorFlow": false,
+            "userSetupAllowed": false
+          },
+          {
+            "authenticator": "idp-create-user-if-unique",
+            "requirement": "REQUIRED",
+            "priority": 20,
+            "autheticatorFlow": false,
+            "userSetupAllowed": false
+          }
+        ]
+      },
+      {
+        "alias": "browser with otp",
+        "description": "Browser authentication with mandatory OTP",
+        "providerId": "basic-flow",
+        "topLevel": true,
+        "builtIn": false,
+        "authenticationExecutions": [
+          {
+            "authenticator": "auth-cookie",
+            "requirement": "ALTERNATIVE",
+            "priority": 10,
+            "autheticatorFlow": false,
+            "userSetupAllowed": false
+          },
+          {
+            "authenticator": "identity-provider-redirector",
+            "requirement": "ALTERNATIVE",
+            "priority": 25,
+            "autheticatorFlow": false,
+            "userSetupAllowed": false
+          },
+          {
+            "flowAlias": "browser with otp - forms",
+            "requirement": "ALTERNATIVE",
+            "priority": 30,
+            "autheticatorFlow": true,
+            "userSetupAllowed": false
+          }
+        ]
+      },
+      {
+        "alias": "browser with otp - forms",
+        "description": "Username, password and mandatory OTP",
+        "providerId": "basic-flow",
+        "topLevel": false,
+        "builtIn": false,
+        "authenticationExecutions": [
+          {
+            "authenticator": "auth-username-password-form",
+            "requirement": "REQUIRED",
+            "priority": 10,
+            "autheticatorFlow": false,
+            "userSetupAllowed": false
+          },
+          {
+            "authenticator": "auth-otp-form",
+            "requirement": "REQUIRED",
+            "priority": 20,
+            "autheticatorFlow": false,
+            "userSetupAllowed": false
+          }
+        ]
+      }
+    ],
+    "authenticatorConfig": [
+      {
+        "alias": "review profile config",
+        "config": {
+          "update.profile.on.first.login": "missing"
+        }
       }
     ]
   }
