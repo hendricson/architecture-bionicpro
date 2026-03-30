@@ -3,9 +3,11 @@ DAG для ETL-процесса сервиса отчётности BionicPRO.
 
 Расписание: каждый час.
 Шаги:
-  1. extract_crm       - читает клиентские данные из CRM DB
-  2. extract_telemetry - читает телеметрию из Telemetry DB
-  3. load_to_olap      - объединяет и записывает витрину в OLAP DB
+  1. extract_telemetry          - читает и агрегирует телеметрию из Telemetry DB
+  2. load_telemetry_to_clickhouse - пишет агрегат в ClickHouse vitrina
+  3. invalidate_s3_cache        - сбрасывает кэш отчётов в S3
+
+CRM-данные поступают напрямую через CDC: Postgres -> Debezium -> Kafka -> ClickHouse KafkaEngine.
 """
 
 import os
@@ -22,15 +24,12 @@ S3_ACCESS_KEY = os.getenv("S3_ACCESS_KEY", "minio_user")
 S3_SECRET_KEY = os.getenv("S3_SECRET_KEY", "minio_password")
 S3_BUCKET = os.getenv("S3_BUCKET", "reports")
 
+CLICKHOUSE_HOST = os.getenv("CLICKHOUSE_HOST", "clickhouse")
+CLICKHOUSE_PORT = int(os.getenv("CLICKHOUSE_PORT", "8123"))
+CLICKHOUSE_DB = os.getenv("CLICKHOUSE_DB", "default")
+
 log = logging.getLogger(__name__)
 
-CRM_CONN = dict(
-    host=os.getenv("CRM_DB_HOST", "crm-db"),
-    port=int(os.getenv("CRM_DB_PORT", "5432")),
-    dbname=os.getenv("CRM_DB_NAME", "crm"),
-    user=os.getenv("CRM_DB_USER", "crm_user"),
-    password=os.getenv("CRM_DB_PASSWORD", "crm_password"),
-)
 TEL_CONN = dict(
     host=os.getenv("TELEMETRY_DB_HOST", "bionicpro-db"),
     port=int(os.getenv("TELEMETRY_DB_PORT", "5432")),
@@ -38,38 +37,6 @@ TEL_CONN = dict(
     user=os.getenv("TELEMETRY_DB_USER", "bionicpro_user"),
     password=os.getenv("TELEMETRY_DB_PASSWORD", "bionicpro_password"),
 )
-OLAP_CONN = dict(
-    host=os.getenv("OLAP_DB_HOST", "olap-db"),
-    port=int(os.getenv("OLAP_DB_PORT", "5432")),
-    dbname=os.getenv("OLAP_DB_NAME", "olap"),
-    user=os.getenv("OLAP_DB_USER", "olap_user"),
-    password=os.getenv("OLAP_DB_PASSWORD", "olap_password"),
-)
-
-
-def _ensure_crm_schema():
-    conn = psycopg2.connect(**CRM_CONN)
-    with conn, conn.cursor() as cur:
-        cur.execute("""
-            CREATE TABLE IF NOT EXISTS crm_clients (
-                username        VARCHAR(255) PRIMARY KEY,
-                first_name      VARCHAR(255),
-                last_name       VARCHAR(255),
-                email           VARCHAR(255),
-                prosthesis_model VARCHAR(255),
-                purchase_date   DATE,
-                warranty_until  DATE
-            )
-        """)
-        cur.execute("SELECT COUNT(*) FROM crm_clients")
-        if cur.fetchone()[0] == 0:
-            cur.execute("""
-                INSERT INTO crm_clients VALUES
-                  ('user1', 'User', 'One', 'user1@example.com', 'BionicArm Pro X1', '2023-06-15', '2026-06-15'),
-                  ('user2', 'User', 'Two', 'user2@example.com', 'BionicHand Lite',  '2024-01-20', '2027-01-20')
-                ON CONFLICT DO NOTHING
-            """)
-    conn.close()
 
 
 def _ensure_telemetry_schema():
@@ -99,41 +66,6 @@ def _ensure_telemetry_schema():
     conn.close()
 
 
-def _ensure_olap_schema():
-    conn = psycopg2.connect(**OLAP_CONN)
-    with conn, conn.cursor() as cur:
-        cur.execute("""
-            CREATE TABLE IF NOT EXISTS user_reports (
-                report_date         DATE NOT NULL,
-                username            VARCHAR(255) NOT NULL,
-                first_name          VARCHAR(255),
-                last_name           VARCHAR(255),
-                email               VARCHAR(255),
-                prosthesis_model    VARCHAR(255),
-                purchase_date       DATE,
-                warranty_until      DATE,
-                total_movements     INT,
-                avg_battery_level   FLOAT,
-                avg_load_kg         FLOAT,
-                total_usage_minutes FLOAT,
-                generated_at        TIMESTAMP DEFAULT NOW(),
-                PRIMARY KEY (report_date, username)
-            )
-        """)
-    conn.close()
-
-
-def extract_crm(**ctx):
-    _ensure_crm_schema()
-    conn = psycopg2.connect(**CRM_CONN)
-    with conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor) as cur:
-        cur.execute("SELECT * FROM crm_clients")
-        rows = [dict(r) for r in cur.fetchall()]
-    conn.close()
-    ctx["ti"].xcom_push(key="crm_data", value=rows)
-    log.info("CRM: extracted %d clients", len(rows))
-
-
 def extract_telemetry(**ctx):
     _ensure_telemetry_schema()
     conn = psycopg2.connect(**TEL_CONN)
@@ -154,54 +86,39 @@ def extract_telemetry(**ctx):
     log.info("Telemetry: aggregated %d users", len(rows))
 
 
-def load_to_olap(**ctx):
-    _ensure_olap_schema()
+def load_telemetry_to_clickhouse(**ctx):
+    import requests as http
     ti = ctx["ti"]
-    crm_rows = ti.xcom_pull(key="crm_data", task_ids="extract_crm") or []
     tel_rows = ti.xcom_pull(key="telemetry_data", task_ids="extract_telemetry") or []
+    if not tel_rows:
+        log.info("No telemetry data to load")
+        return
 
-    crm_by_user = {r["username"]: r for r in crm_rows}
-    tel_by_user = {r["username"]: r for r in tel_rows}
+    report_date = ctx["ds"]
+    # ClickHouse HTTP interface accepts TSV или VALUES через POST
+    lines = []
+    for r in tel_rows:
+        lines.append(
+            "{report_date}\t{username}\t{total_movements}\t{avg_battery}\t{avg_load}\t{usage}".format(
+                report_date=report_date,
+                username=r["username"],
+                total_movements=int(r.get("total_movements", 0)),
+                avg_battery=float(r.get("avg_battery_level") or 0),
+                avg_load=float(r.get("avg_load_kg") or 0),
+                usage=float(r.get("total_usage_minutes") or 0),
+            )
+        )
 
-    all_users = set(crm_by_user) | set(tel_by_user)
-    report_date = ctx["ds"]  # YYYY-MM-DD from Airflow execution date
+    url = "http://{host}:{port}/".format(host=CLICKHOUSE_HOST, port=CLICKHOUSE_PORT)
+    query = (
+        "INSERT INTO {db}.telemetry_daily "
+        "(report_date, username, total_movements, avg_battery_level, avg_load_kg, total_usage_minutes) "
+        "FORMAT TabSeparated"
+    ).format(db=CLICKHOUSE_DB)
 
-    conn = psycopg2.connect(**OLAP_CONN)
-    with conn, conn.cursor() as cur:
-        for username in all_users:
-            crm = crm_by_user.get(username, {})
-            tel = tel_by_user.get(username, {})
-            cur.execute("""
-                INSERT INTO user_reports (
-                    report_date, username,
-                    first_name, last_name, email,
-                    prosthesis_model, purchase_date, warranty_until,
-                    total_movements, avg_battery_level, avg_load_kg, total_usage_minutes,
-                    generated_at
-                ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, NOW())
-                ON CONFLICT (report_date, username) DO UPDATE SET
-                    first_name          = EXCLUDED.first_name,
-                    last_name           = EXCLUDED.last_name,
-                    email               = EXCLUDED.email,
-                    prosthesis_model    = EXCLUDED.prosthesis_model,
-                    purchase_date       = EXCLUDED.purchase_date,
-                    warranty_until      = EXCLUDED.warranty_until,
-                    total_movements     = EXCLUDED.total_movements,
-                    avg_battery_level   = EXCLUDED.avg_battery_level,
-                    avg_load_kg         = EXCLUDED.avg_load_kg,
-                    total_usage_minutes = EXCLUDED.total_usage_minutes,
-                    generated_at        = NOW()
-            """, (
-                report_date, username,
-                crm.get("first_name"), crm.get("last_name"), crm.get("email"),
-                crm.get("prosthesis_model"), crm.get("purchase_date"), crm.get("warranty_until"),
-                tel.get("total_movements", 0),
-                float(tel.get("avg_battery_level") or 0),
-                float(tel.get("avg_load_kg") or 0),
-                float(tel.get("total_usage_minutes") or 0),
-            ))
-    conn.close()
-    log.info("OLAP: loaded report for %d users on %s", len(all_users), report_date)
+    resp = http.post(url, params={"query": query}, data="\n".join(lines), timeout=30)
+    resp.raise_for_status()
+    log.info("ClickHouse: loaded telemetry for %d users on %s", len(lines), report_date)
 
 
 def invalidate_s3_cache(**ctx):
@@ -232,17 +149,12 @@ default_args = {
 with DAG(
     dag_id="bionicpro_reports_etl",
     default_args=default_args,
-    description="ETL: CRM + Telemetry -> OLAP user_reports",
+    description="ETL: Telemetry -> ClickHouse (CRM идёт через CDC Debezium->Kafka->ClickHouse)",
     schedule_interval="@hourly",
     start_date=datetime(2024, 1, 1),
     catchup=False,
     tags=["bionicpro", "reports"],
 ) as dag:
-
-    t_crm = PythonOperator(
-        task_id="extract_crm",
-        python_callable=extract_crm,
-    )
 
     t_tel = PythonOperator(
         task_id="extract_telemetry",
@@ -250,8 +162,8 @@ with DAG(
     )
 
     t_load = PythonOperator(
-        task_id="load_to_olap",
-        python_callable=load_to_olap,
+        task_id="load_telemetry_to_clickhouse",
+        python_callable=load_telemetry_to_clickhouse,
     )
 
     t_invalidate = PythonOperator(
@@ -259,5 +171,4 @@ with DAG(
         python_callable=invalidate_s3_cache,
     )
 
-    [t_crm, t_tel] >> t_load >> t_invalidate
-
+    t_tel >> t_load >> t_invalidate

@@ -9,22 +9,15 @@ x-airflow-common:
     AIRFLOW__CORE__FERNET_KEY: 'Q3E4R5T6Y7U8I9O0P1A2S3D4F5G6H7J8K9L0Z1X2C3V4='
     AIRFLOW__CORE__LOAD_EXAMPLES: 'false'
     AIRFLOW__WEBSERVER__SECRET_KEY: 'bionicpro-airflow-secret'
-    _PIP_ADDITIONAL_REQUIREMENTS: "boto3"
-    CRM_DB_HOST: crm-db
-    CRM_DB_PORT: '5432'
-    CRM_DB_NAME: crm
-    CRM_DB_USER: crm_user
-    CRM_DB_PASSWORD: crm_password
+    _PIP_ADDITIONAL_REQUIREMENTS: "boto3 clickhouse-connect psycopg2-binary"
     TELEMETRY_DB_HOST: bionicpro-db
     TELEMETRY_DB_PORT: '5432'
     TELEMETRY_DB_NAME: bionicpro
     TELEMETRY_DB_USER: bionicpro_user
     TELEMETRY_DB_PASSWORD: bionicpro_password
-    OLAP_DB_HOST: olap-db
-    OLAP_DB_PORT: '5432'
-    OLAP_DB_NAME: olap
-    OLAP_DB_USER: olap_user
-    OLAP_DB_PASSWORD: olap_password
+    CLICKHOUSE_HOST: clickhouse
+    CLICKHOUSE_PORT: '8123'
+    CLICKHOUSE_DB: default
     S3_ENDPOINT: http://minio:9000
     S3_ACCESS_KEY: minio_user
     S3_SECRET_KEY: minio_password
@@ -33,9 +26,8 @@ x-airflow-common:
     - ./airflow/dags:/opt/airflow/dags
   depends_on:
     - airflow-db
-    - crm-db
-    - olap-db
     - bionicpro-db
+    - clickhouse
 
 services:
   keycloak_db:
@@ -134,11 +126,9 @@ services:
       DB_NAME: bionicpro
       DB_USER: bionicpro_user
       DB_PASSWORD: bionicpro_password
-      OLAP_DB_HOST: olap-db
-      OLAP_DB_PORT: "5432"
-      OLAP_DB_NAME: olap
-      OLAP_DB_USER: olap_user
-      OLAP_DB_PASSWORD: olap_password
+      CLICKHOUSE_HOST: clickhouse
+      CLICKHOUSE_PORT: "8123"
+      CLICKHOUSE_DB: default
       S3_ENDPOINT: http://minio:9000
       S3_ACCESS_KEY: minio_user
       S3_SECRET_KEY: minio_password
@@ -147,7 +137,7 @@ services:
     depends_on:
       - keycloak
       - bionicpro-db
-      - olap-db
+      - clickhouse
       - minio
   crm-db:
     image: postgres:14
@@ -155,6 +145,9 @@ services:
       POSTGRES_DB: crm
       POSTGRES_USER: crm_user
       POSTGRES_PASSWORD: crm_password
+    command: postgres -c wal_level=logical -c max_replication_slots=10 -c max_wal_senders=10
+    volumes:
+      - ./crm/init.sql:/docker-entrypoint-initdb.d/init.sql
     ports:
       - "5435:5432"
 
@@ -219,5 +212,75 @@ services:
     depends_on:
       - bionicpro-auth
 
+  zookeeper:
+    image: confluentinc/cp-zookeeper:7.5.0
+    environment:
+      ZOOKEEPER_CLIENT_PORT: 2181
+      ZOOKEEPER_TICK_TIME: 2000
+
+  kafka:
+    image: confluentinc/cp-kafka:7.5.0
+    depends_on:
+      - zookeeper
+    environment:
+      KAFKA_BROKER_ID: 1
+      KAFKA_ZOOKEEPER_CONNECT: zookeeper:2181
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka:9092
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_AUTO_CREATE_TOPICS_ENABLE: 'true'
+    ports:
+      - "9092:9092"
+    healthcheck:
+      test: ["CMD", "kafka-broker-api-versions", "--bootstrap-server", "kafka:9092"]
+      interval: 10s
+      timeout: 10s
+      retries: 10
+      start_period: 30s
+
+  kafka-connect:
+    image: debezium/connect:2.5
+    depends_on:
+      kafka:
+        condition: service_healthy
+      crm-db:
+        condition: service_started
+    environment:
+      BOOTSTRAP_SERVERS: kafka:9092
+      GROUP_ID: debezium-connect
+      CONFIG_STORAGE_TOPIC: debezium_configs
+      OFFSET_STORAGE_TOPIC: debezium_offsets
+      STATUS_STORAGE_TOPIC: debezium_statuses
+      KEY_CONVERTER: org.apache.kafka.connect.json.JsonConverter
+      VALUE_CONVERTER: org.apache.kafka.connect.json.JsonConverter
+      KEY_CONVERTER_SCHEMAS_ENABLE: 'false'
+      VALUE_CONVERTER_SCHEMAS_ENABLE: 'false'
+    ports:
+      - "8083:8083"
+
+  connector-setup:
+    image: alpine:3.18
+    depends_on:
+      - kafka-connect
+    volumes:
+      - ./debezium/connector.json:/connector.json
+      - ./debezium/register.sh:/register.sh
+    command: sh /register.sh
+    restart: "no"
+
+  clickhouse:
+    image: clickhouse/clickhouse-server:23.8
+    depends_on:
+      - kafka
+    ports:
+      - "8123:8123"
+    volumes:
+      - ./clickhouse/init.sql:/docker-entrypoint-initdb.d/init.sql
+      - clickhouse-data:/var/lib/clickhouse
+    ulimits:
+      nofile:
+        soft: 262144
+        hard: 262144
+
 volumes:
   minio-data:
+  clickhouse-data:

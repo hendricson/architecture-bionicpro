@@ -11,6 +11,7 @@ from typing import Dict, Optional
 
 import boto3
 from botocore.exceptions import ClientError
+import clickhouse_connect
 import psycopg2
 import psycopg2.extras
 import requests
@@ -39,11 +40,9 @@ DB_NAME = os.getenv("DB_NAME", "bionicpro")
 DB_USER = os.getenv("DB_USER", "bionicpro_user")
 DB_PASSWORD = os.getenv("DB_PASSWORD", "bionicpro_password")
 
-OLAP_DB_HOST = os.getenv("OLAP_DB_HOST", "olap-db")
-OLAP_DB_PORT = os.getenv("OLAP_DB_PORT", "5432")
-OLAP_DB_NAME = os.getenv("OLAP_DB_NAME", "olap")
-OLAP_DB_USER = os.getenv("OLAP_DB_USER", "olap_user")
-OLAP_DB_PASSWORD = os.getenv("OLAP_DB_PASSWORD", "olap_password")
+CH_HOST = os.getenv("CLICKHOUSE_HOST", "clickhouse")
+CH_PORT = int(os.getenv("CLICKHOUSE_PORT", "8123"))
+CH_DB = os.getenv("CLICKHOUSE_DB", "default")
 
 S3_ENDPOINT = os.getenv("S3_ENDPOINT", "http://minio:9000")
 S3_ACCESS_KEY = os.getenv("S3_ACCESS_KEY", "minio_user")
@@ -116,52 +115,42 @@ def _db_connect():
     )
 
 
-def _olap_connect():
-    return psycopg2.connect(
-        host=OLAP_DB_HOST, port=OLAP_DB_PORT, dbname=OLAP_DB_NAME,
-        user=OLAP_DB_USER, password=OLAP_DB_PASSWORD,
-    )
-
-
 def _get_report(username: str) -> Optional[dict]:
     try:
-        conn = _olap_connect()
-        with conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor) as cur:
-            cur.execute("""
-                SELECT
-                    report_date,
-                    username,
-                    first_name,
-                    last_name,
-                    email,
-                    prosthesis_model,
-                    purchase_date,
-                    warranty_until,
-                    total_movements,
-                    ROUND(avg_battery_level::numeric, 1) AS avg_battery_level,
-                    ROUND(avg_load_kg::numeric, 2)       AS avg_load_kg,
-                    ROUND(total_usage_minutes::numeric, 1) AS total_usage_minutes,
-                    generated_at
-                FROM user_reports
-                WHERE username = %s
-                ORDER BY report_date DESC
-                LIMIT 1
-            """, (username,))
-            row = cur.fetchone()
-        conn.close()
-        if row is None:
+        client = clickhouse_connect.get_client(host=CH_HOST, port=CH_PORT, database=CH_DB)
+        result = client.query(
+            """
+            SELECT
+                report_date,
+                username,
+                first_name,
+                last_name,
+                email,
+                prosthesis_model,
+                purchase_date,
+                warranty_until,
+                total_movements,
+                round(avg_battery_level, 1) AS avg_battery_level,
+                round(avg_load_kg, 2)       AS avg_load_kg,
+                round(total_usage_minutes, 1) AS total_usage_minutes,
+                generated_at
+            FROM user_reports_vitrina
+            WHERE username = {username:String}
+            """,
+            parameters={"username": username},
+        )
+        if not result.result_rows:
             return None
-        result = dict(row)
-        # convert non-serializable types
-        for key in ("report_date", "purchase_date", "warranty_until"):
-            if result.get(key) is not None:
-                result[key] = result[key].isoformat()
-        if result.get("generated_at") is not None:
-            result["generated_at"] = result["generated_at"].isoformat()
+        row = dict(zip(result.column_names, result.result_rows[0]))
+        for key in ("report_date", "purchase_date", "warranty_until", "generated_at"):
+            if row.get(key) is not None:
+                val = row[key]
+                row[key] = val.isoformat() if hasattr(val, "isoformat") else str(val)
         for key in ("avg_battery_level", "avg_load_kg", "total_usage_minutes"):
-            if result.get(key) is not None:
-                result[key] = float(result[key])
-        return result
+            if row.get(key) is not None:
+                row[key] = float(row[key])
+        row["total_movements"] = int(row.get("total_movements", 0))
+        return row
     except Exception as e:
         logger.error("Failed to fetch report for %s: %s", username, e)
         return None
